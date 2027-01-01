@@ -125,8 +125,27 @@ class DynamoDbMcpRegistryLookup(McpRegistryLookup):
 
          Args:
              server: The McpServer instance to register.
-             allowed_agents: Optional set of agent names allowed to access this server.
+             allowed_agents: The grants to store. ``None`` leaves whatever grants
+                 the server already has untouched; an empty set removes them.
          """
+        if allowed_agents is None:
+            # The heartbeat path (`PUT /mcp/server`) passes no grants, and a
+            # `put_item` replaces the whole item -- so writing the item here would
+            # drop `allowed-agents` and the server would revoke every one of its
+            # agents once per heartbeat interval. Nothing fails loudly: the
+            # registration keeps looking correct and the agent simply stops being
+            # allowed to call the server. Touch only the server column.
+            #
+            # The in-memory storage keeps existing grants in this case, so no test
+            # against it can see the difference.
+            self.table.update_item(
+                Key={"id": server.name},
+                UpdateExpression="SET #col = :server",
+                ExpressionAttributeNames={"#col": MCP_SERVER_COLUMN},
+                ExpressionAttributeValues={":server": server.model_dump_json()},
+            )
+            return
+
         item: dict[str, Any] = {
             "id": server.name,
             MCP_SERVER_COLUMN: server.model_dump_json(),
